@@ -570,7 +570,12 @@ def whatsapp_webhook():
 #  ENTRY POINT
 # ─────────────────────────────────────────────
 
+init_db()   # ← add this line here
+
 if __name__ == "__main__":
     init_db()
     log.info("Starting Truck Loading Bot on port %d (debug=%s)", PORT, DEBUG)
     app.run(host="0.0.0.0", port=PORT, debug=DEBUG)
+
+
+
