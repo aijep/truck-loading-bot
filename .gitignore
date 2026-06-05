@@ -1,0 +1,13 @@
+.env
+*.db
+*.db-wal
+*.db-shm
+exports/
+__pycache__/
+*.pyc
+venv/
+.venv/
+*.egg-info/
+dist/
+build/
+.DS_Store

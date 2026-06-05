@@ -1,0 +1,156 @@
+{
+  "project": "Truck Loading WhatsApp Bot",
+  "version": "1.0.0",
+  "generated_at": "2026-06-05",
+  "stack": {
+    "language": "Python 3.11+",
+    "framework": "Flask 3.x",
+    "database": "SQLite 3 (WAL mode)",
+    "whatsapp_provider": "Twilio",
+    "excel_engine": "openpyxl via pandas",
+    "wsgi_server": "Gunicorn"
+  },
+  "files": {
+    "app.py": "Main Flask application — all routes, session logic, DB helpers",
+    "init_db.py": "Standalone DB initialisation script (run once on deploy)",
+    "requirements.txt": "Python dependencies with version constraints",
+    ".env.example": "Environment variable template (copy to .env and fill in)",
+    "Procfile": "Gunicorn start command for Render / Railway / Heroku",
+    "README.md": "Full setup, deployment, and reference documentation",
+    ".gitignore": "Excludes .env, DB files, exports, __pycache__"
+  },
+  "assumptions": [
+    {
+      "id": 1,
+      "area": "Database",
+      "decision": "SQLite with WAL journal mode",
+      "rationale": "Sufficient for single-server deployments. Supports concurrent reads during writes. Migrate to PostgreSQL via SQLAlchemy for multi-instance setups.",
+      "action_if_wrong": "Replace sqlite3 calls with SQLAlchemy + psycopg2; update DB_PATH to a connection URL."
+    },
+    {
+      "id": 2,
+      "area": "Media / Plate Photos",
+      "decision": "Twilio media URLs stored verbatim",
+      "rationale": "Simplest approach. Twilio hosts media for a limited time (typically 24–48 h after message deletion).",
+      "action_if_wrong": "Add an S3 / GCS upload step in step 2 of the flow; store your own permanent URL instead."
+    },
+    {
+      "id": 3,
+      "area": "Loading Time Input",
+      "decision": "Free-text string accepted (e.g. '14:30', '2:30 PM')",
+      "rationale": "Supervisors type naturally on WhatsApp; parsing all formats robustly is complex.",
+      "action_if_wrong": "Add a regex / dateutil.parser normalisation step before saving; store as TEXT 'HH:MM' or a full ISO timestamp."
+    },
+    {
+      "id": 4,
+      "area": "Tons Validation",
+      "decision": "Positive float, capped at 100 tonnes",
+      "rationale": "Covers standard road trucks (max GVW ~40 t) and haul trucks (~90 t). Alert raised above 100.",
+      "action_if_wrong": "Change the upper bound in step 5 of the webhook handler: `if tons <= 0 or tons > YOUR_LIMIT`."
+    },
+    {
+      "id": 5,
+      "area": "Download Security",
+      "decision": "HMAC-SHA256 signed tokens on Excel download URLs, TTL 3600 s",
+      "rationale": "Prevents unauthenticated access to exported data without requiring user login.",
+      "action_if_wrong": "Adjust DOWNLOAD_LINK_TTL_SECONDS in .env; for stricter auth add session-based access control."
+    },
+    {
+      "id": 6,
+      "area": "Excel Export",
+      "decision": "Synchronous generation in webhook request",
+      "rationale": "Fast enough for typical site volumes (<500 records). Simple, no extra infrastructure.",
+      "action_if_wrong": "Integrate Celery + Redis; return 'Your report is being prepared' and send the link via outbound Twilio message when done."
+    },
+    {
+      "id": 7,
+      "area": "Row Access Pattern",
+      "decision": "sqlite3.Row factory — columns accessed by name",
+      "rationale": "Positional tuple unpacking breaks silently when schema changes. Name-based access is safer.",
+      "action_if_wrong": "No change needed; this is the recommended pattern."
+    },
+    {
+      "id": 8,
+      "area": "DB Initialisation",
+      "decision": "init_db() uses CREATE TABLE IF NOT EXISTS — idempotent",
+      "rationale": "Safe to call on every deploy; does not wipe existing data.",
+      "action_if_wrong": "For schema migrations use Alembic (SQLAlchemy) or a manual migration script."
+    },
+    {
+      "id": 9,
+      "area": "Media Type Validation",
+      "decision": "Step 2 checks MediaContentType0 starts with 'image/'",
+      "rationale": "Prevents audio, video, or document files being stored as plate photos.",
+      "action_if_wrong": "Extend the check to also verify max file size via a HEAD request on the media URL."
+    },
+    {
+      "id": 10,
+      "area": "Twilio Webhook Security",
+      "decision": "No request signature validation included",
+      "rationale": "Kept out of scope to simplify setup. Must be added before production.",
+      "action_if_wrong": "Add twilio.request_validator.RequestValidator middleware; validate X-Twilio-Signature on every POST."
+    },
+    {
+      "id": 11,
+      "area": "Supervisor Authentication",
+      "decision": "Any WhatsApp number can log entries",
+      "rationale": "Site assumes only known supervisors have the WhatsApp number.",
+      "action_if_wrong": "Add a phone-number whitelist table and check it at session bootstrap; or implement a PIN challenge."
+    },
+    {
+      "id": 12,
+      "area": "Deployment",
+      "decision": "Gunicorn, 2 workers, Procfile for Render/Railway/Heroku",
+      "rationale": "Standard Python web deployment pattern. 2 workers handle moderate concurrency.",
+      "action_if_wrong": "Increase --workers for higher traffic. Use a persistent disk or Postgres for ephemeral platforms."
+    }
+  ],
+  "quick_start": {
+    "local": [
+      "python -m venv venv && source venv/bin/activate",
+      "pip install -r requirements.txt",
+      "cp .env.example .env  # then edit .env",
+      "python init_db.py",
+      "python app.py",
+      "ngrok http 5000  # paste the HTTPS URL into Twilio sandbox webhook"
+    ],
+    "production_render": [
+      "Push to GitHub",
+      "Create Web Service on render.com",
+      "Build command: pip install -r requirements.txt",
+      "Start command: gunicorn app:app --bind 0.0.0.0:$PORT",
+      "Add env vars from .env.example in Render dashboard",
+      "Open Render shell → python init_db.py",
+      "Set Twilio webhook to https://<app>.onrender.com/webhook"
+    ]
+  },
+  "whatsapp_flow": {
+    "steps": [
+      {"step": 0,  "label": "Dashboard",       "input": "1/2/3/4 or clear"},
+      {"step": 1,  "label": "Supervisor Name", "input": "Free text (min 2 chars)"},
+      {"step": 2,  "label": "Plate Photo",     "input": "Image attachment (image/* only)"},
+      {"step": 3,  "label": "Transporter",     "input": "Number from list"},
+      {"step": 4,  "label": "Loading Team",    "input": "Number from list"},
+      {"step": 5,  "label": "Tons Loaded",     "input": "Positive float, max 100"},
+      {"step": 6,  "label": "Loading Time",    "input": "Free text (e.g. 14:30)"},
+      {"step": 7,  "label": "Bay Number",      "input": "Free text → record saved"},
+      {"step": 40, "label": "Admin Panel",     "input": "1 (teams) or 2 (transporters)"}
+    ],
+    "global_commands": [
+      "clear — reset session and return to dashboard",
+      "add team: Name, Members, Address, Phone",
+      "add transporter: Company, Operator, Phone, Address"
+    ]
+  },
+  "database_tables": [
+    "truck_loads",
+    "active_sessions",
+    "loading_teams",
+    "transporter_details"
+  ],
+  "excel_export_sheets": [
+    "Loading Records",
+    "Loading Teams",
+    "Transporters"
+  ]
+}
